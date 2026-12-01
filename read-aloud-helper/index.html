@@ -1,0 +1,199 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>中文朗读助手</title>
+<style>
+:root{--bg:#fff;--fg:#111;--card:#f2f2f4;--accent:#0a5fd8;--onaccent:#fff;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px);color-scheme:light}
+@media (prefers-color-scheme: dark){:root:not([data-theme="light"]){--bg:#000;--fg:#f5f5f5;--card:#1c1c1e;--accent:#4c9aff;--onaccent:#000;color-scheme:dark}}
+:root[data-theme="dark"]{--bg:#000;--fg:#f5f5f5;--card:#1c1c1e;--accent:#4c9aff;--onaccent:#000;color-scheme:dark}
+html,body{margin:0}
+body{background:var(--bg);color:var(--fg);font:20px/1.6 -apple-system,"PingFang SC","Microsoft YaHei",sans-serif;padding:14px;max-width:720px;margin-inline:auto}
+h1{font-size:24px;margin:6px 0 10px}
+label{display:block;font-weight:700;margin:14px 0 6px}
+textarea,select{width:100%;font:inherit;box-sizing:border-box;background:var(--card);color:var(--fg);border:2px solid var(--fg);border-radius:10px;padding:10px}
+#text{min-height:170px}
+#dict{min-height:90px}
+.row{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:10px 0}
+button{font:inherit;font-weight:700;min-height:56px;border-radius:12px;border:2px solid var(--accent);background:var(--card);color:var(--fg)}
+button.main{background:var(--accent);color:var(--onaccent);grid-column:1/-1;min-height:68px;font-size:24px}
+:is(button,textarea,select,input,summary):focus-visible{outline:4px solid var(--accent);outline-offset:2px}
+#status{padding:10px 12px;background:var(--card);border-radius:10px;min-height:1.6em}
+#progress{margin:6px 2px;opacity:.85}
+details{margin-top:14px;border:2px solid var(--card);border-radius:10px;padding:4px 12px}
+summary{font-weight:700;min-height:48px;display:flex;align-items:center}
+small{display:block;opacity:.8;margin:14px 0}
+</style>
+</head>
+<body>
+<main>
+<h1>中文朗读助手</h1>
+<div id="status" role="status" aria-live="polite">准备就绪。可点“粘贴并朗读”，或在文字框里输入文字。</div>
+<div id="progress"></div>
+
+<div class="row">
+<button class="main" id="play">开始朗读</button>
+<button id="pasteplay">粘贴并朗读</button>
+<button id="stop">停止，回到开头</button>
+<button id="prev">上一句</button>
+<button id="next">下一句</button>
+<button id="slow">慢一点</button>
+<button id="fast">快一点</button>
+</div>
+
+<label for="text">朗读的文字</label>
+<textarea id="text" placeholder="在这里粘贴或输入文字"></textarea>
+
+<details>
+<summary>更多设置</summary>
+<label for="voice">声音</label>
+<select id="voice"></select>
+<label for="timer">定时停止</label>
+<select id="timer">
+<option value="0">不定时</option>
+<option value="15">15 分钟后</option>
+<option value="30">30 分钟后</option>
+<option value="60">60 分钟后</option>
+</select>
+<label for="file">打开 txt 文件</label>
+<input type="file" id="file" accept=".txt,text/plain">
+<label for="dict">读音替换，每行一条，写法：原文=读法。例如：重庆=虫庆</label>
+<textarea id="dict" placeholder="原文=读法"></textarea>
+<div class="row"><button id="clear">清空文字</button></div>
+</details>
+
+<small>电脑快捷键：Alt+P 开始或暂停，Alt+J 上一句，Alt+K 下一句，Alt+S 停止，Alt+上箭头加快，Alt+下箭头放慢。文字、语速、读音替换和读到的位置会自动保存在本机。</small>
+</main>
+
+<script>
+(function(){
+const $=id=>document.getElementById(id);
+const synth=window.speechSynthesis;
+let sents=[],idx=0,playing=false,gen=0,timerId=null,rate=1;
+const store={
+ get(k,d){try{const v=localStorage.getItem(k);return v===null?d:v}catch(e){return d}},
+ set(k,v){try{localStorage.setItem(k,v)}catch(e){}}
+};
+const say=m=>{$('status').textContent=m};
+const updateBtn=()=>{$('play').textContent=playing?'暂停':'开始朗读'};
+function prog(){
+ if(!sents.length){$('progress').textContent='';return}
+ $('progress').textContent='第 '+(idx+1)+' 句，共 '+sents.length+' 句，已读 '+Math.round(idx/sents.length*100)+'%';
+}
+function split(t){
+ const out=[];
+ (t.match(/[^。！？!?；;\n]+[。！？!?；;”’）)]*/g)||[]).forEach(s=>{
+  s=s.trim();
+  while(s.length>90){
+   const c=s.slice(0,90).search(/[，,、：:][^，,、：:]*$/);
+   const cut=c>20?c+1:90;
+   out.push(s.slice(0,cut));s=s.slice(cut).trim();
+  }
+  if(s)out.push(s);
+ });
+ return out;
+}
+function fix(s){
+ $('dict').value.split('\n').forEach(l=>{
+  const i=l.indexOf('=');
+  if(i>0){const a=l.slice(0,i).trim(),b=l.slice(i+1).trim();if(a)s=s.split(a).join(b)}
+ });
+ return s;
+}
+function load(){sents=split($('text').value);if(idx>=sents.length)idx=0}
+function loadVoices(){
+ const all=synth.getVoices();
+ let zh=all.filter(v=>/^zh/i.test(v.lang));
+ if(!zh.length)zh=all;
+ const sel=$('voice'),saved=store.get('voice','');
+ sel.innerHTML='';
+ zh.forEach(v=>{const o=document.createElement('option');o.value=v.name;o.textContent=v.name+'（'+v.lang+'）';sel.appendChild(o)});
+ if(saved&&zh.some(v=>v.name===saved))sel.value=saved;
+}
+function unlock(){try{const u=new SpeechSynthesisUtterance(' ');u.volume=0;synth.speak(u)}catch(e){}}
+function speakCurrent(){
+ if(!playing)return;
+ if(idx>=sents.length){playing=false;idx=0;store.set('idx','0');prog();say('全文朗读完毕。');updateBtn();return}
+ const my=++gen;
+ const u=new SpeechSynthesisUtterance(fix(sents[idx]));
+ u.lang='zh-CN';u.rate=rate;
+ const v=synth.getVoices().find(x=>x.name===$('voice').value);
+ if(v)u.voice=v;
+ u.onend=()=>{if(my!==gen||!playing)return;idx++;store.set('idx',String(idx));speakCurrent()};
+ u.onerror=()=>{if(my===gen){playing=false;updateBtn()}};
+ synth.cancel();synth.speak(u);prog();updateBtn();
+}
+function start(){
+ load();
+ if(!sents.length){say('没有文字可以朗读，请先粘贴或输入文字。');return}
+ playing=true;speakCurrent();setTimer();
+}
+function pause(){playing=false;gen++;synth.cancel();clearTimeout(timerId);updateBtn();say('已暂停，再点开始会从这一句继续。')}
+function stop(){playing=false;gen++;synth.cancel();clearTimeout(timerId);idx=0;store.set('idx','0');updateBtn();prog();say('已停止，回到开头。')}
+function jump(d){
+ load();
+ if(!sents.length){say('没有文字。');return}
+ idx=Math.max(0,Math.min(sents.length-1,idx+d));
+ store.set('idx',String(idx));playing=true;speakCurrent();
+}
+function setRate(d){
+ rate=Math.round(Math.min(2,Math.max(0.5,rate+d))*10)/10;
+ store.set('rate',String(rate));
+ say('语速 '+rate.toFixed(1));
+ if(playing)speakCurrent();
+}
+function setTimer(){
+ clearTimeout(timerId);
+ const m=parseInt($('timer').value,10);
+ if(m>0)timerId=setTimeout(()=>{pause();say('定时时间到，已停止朗读。')},m*60000);
+}
+function toggle(){ if(playing){pause()}else{start()} }
+$('play').onclick=toggle;
+$('stop').onclick=stop;
+$('prev').onclick=()=>jump(-1);
+$('next').onclick=()=>jump(1);
+$('slow').onclick=()=>setRate(-0.1);
+$('fast').onclick=()=>setRate(0.1);
+$('clear').onclick=()=>{stop();$('text').value='';store.set('text','');say('文字已清空。');$('text').focus()};
+$('pasteplay').onclick=async()=>{
+ unlock();
+ try{
+  const t=await navigator.clipboard.readText();
+  if(!t||!t.trim()){say('剪贴板里没有文字。');return}
+  gen++;synth.cancel();
+  $('text').value=t;idx=0;store.set('text',t);store.set('idx','0');
+  start();
+ }catch(e){say('无法读取剪贴板。请点进文字框，长按后选择粘贴，再点开始朗读。')}
+};
+$('file').onchange=e=>{
+ const f=e.target.files[0];if(!f)return;
+ const r=new FileReader();
+ r.onload=()=>{let t;try{t=new TextDecoder('utf-8',{fatal:true}).decode(r.result)}catch(x){t=new TextDecoder('gb18030').decode(r.result)}$('text').value=t;idx=0;store.set('text',t);store.set('idx','0');say('已打开文件，共 '+t.length+' 个字。')};
+ r.onerror=()=>say('文件打开失败。');
+ r.readAsArrayBuffer(f);
+};
+$('text').addEventListener('input',()=>{store.set('text',$('text').value);idx=0;store.set('idx','0')});
+$('dict').addEventListener('input',()=>store.set('dict',$('dict').value));
+$('voice').addEventListener('change',()=>store.set('voice',$('voice').value));
+$('timer').addEventListener('change',()=>{if(playing)setTimer()});
+document.addEventListener('keydown',e=>{
+ if(!e.altKey)return;
+ const k=e.code;
+ const map={KeyP:toggle,KeyJ:()=>jump(-1),KeyK:()=>jump(1),KeyS:stop,ArrowUp:()=>setRate(0.1),ArrowDown:()=>setRate(-0.1)};
+ if(map[k]){e.preventDefault();map[k]()}
+});
+if(!synth){say('当前浏览器不支持语音朗读，请使用 Safari 或 Edge。')}
+else{
+ loadVoices();synth.onvoiceschanged=loadVoices;
+ $('text').value=store.get('text','');
+ $('dict').value=store.get('dict','');
+ rate=parseFloat(store.get('rate','1'))||1;
+ idx=parseInt(store.get('idx','0'),10)||0;
+ load();prog();
+ if($('text').value&&idx>0)say('已恢复上次内容，将从第 '+(idx+1)+' 句继续。');
+}
+})();
+</script>
+</body>
+</html>
