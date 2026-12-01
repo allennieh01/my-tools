@@ -1,12 +1,12 @@
-# 我的小工具
+# My Tools
 
-两个自己用的小工具，代码简单，拿来就能用。
+Two small tools I built for myself. Simple code, ready to use.
 
-## 里面有什么
+## What's inside
 
-- golden-hour-helper/：新加坡风光“黄金时刻”小助手，查今天和明天的日出日落和最佳拍摄时间，还能生成一张能发到 Instagram 的图片。
-- read-aloud-helper/：中文朗读助手，单页网页，粘贴文字就能朗读，不用联网、不用安装。
+- golden-hour-helper/: A Singapore golden-hour helper. It shows today's and tomorrow's sunrise, sunset and best shooting times, and can generate an image to post on Instagram.
+- read-aloud-helper/: A Chinese read-aloud helper. A single web page — paste text and it reads aloud. Works offline, no installation needed.
 
-## 许可证
+## License
 
-MIT 许可证，见 LICENSE 文件。
+MIT License. See the LICENSE file.
